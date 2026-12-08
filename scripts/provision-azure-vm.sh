@@ -3,11 +3,11 @@ set -euo pipefail
 
 RESOURCE_GROUP="formflow-rg"
 VM_NAME="formflow-vm"
-LOCATION="westeurope"
+LOCATION="uksouth"
 VM_SIZE="Standard_B2s"
 ADMIN_USER="azureuser"
 
-echo "=== 1. Creating Azure Resource Group: ${RESOURCE_GROUP} ==="
+echo "=== 1. Creating Azure Resource Group: ${RESOURCE_GROUP} in ${LOCATION} ==="
 az group create \
   --name "${RESOURCE_GROUP}" \
   --location "${LOCATION}" \
@@ -17,6 +17,7 @@ echo "=== 2. Provisioning Ubuntu 24.04 LTS VM: ${VM_NAME} ==="
 VM_IP=$(az vm create \
   --resource-group "${RESOURCE_GROUP}" \
   --name "${VM_NAME}" \
+  --location "${LOCATION}" \
   --image Ubuntu2404 \
   --size "${VM_SIZE}" \
   --admin-username "${ADMIN_USER}" \
