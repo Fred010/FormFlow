@@ -5,18 +5,19 @@ RESOURCE_GROUP="formflow-rg"
 VM_NAME="formflow-vm"
 ADMIN_USER="azureuser"
 
-CANDIDATE_REGIONS=("eastus" "eastus2" "francecentral" "swedencentral" "centralus")
-CANDIDATE_SIZES=("Standard_D2s_v3" "Standard_B2ats_v2" "Standard_B2s_v2" "Standard_B2ms")
+CANDIDATE_REGIONS=("eastus")
+CANDIDATE_SIZES=("Standard_D2s_v4" "Standard_D2as_v4" "Standard_D2s_v7" "Standard_D2as_v7")
 
-# Clean up any leftover empty resource group from previous attempts
+# Clean up any leftover empty resource groups from earlier tests
 az group delete --name "${RESOURCE_GROUP}" --yes >/dev/null 2>&1 || true
+az group delete --name "formflow-test" --yes --no-wait >/dev/null 2>&1 || true
 
 VM_IP=""
 CHOSEN_REGION=""
 CHOSEN_SIZE=""
 
 for REGION in "${CANDIDATE_REGIONS[@]}"; do
-  echo "=== Testing Azure Region: ${REGION} ==="
+  echo "=== Creating Azure Resource Group: ${RESOURCE_GROUP} in ${REGION} ==="
   az group create --name "${RESOURCE_GROUP}" --location "${REGION}" --output none
 
   for SIZE in "${CANDIDATE_SIZES[@]}"; do
@@ -37,13 +38,10 @@ for REGION in "${CANDIDATE_REGIONS[@]}"; do
       break 2
     fi
   done
-
-  # Delete resource group before trying next region
-  az group delete --name "${RESOURCE_GROUP}" --yes >/dev/null 2>&1 || true
 done
 
 if [ -z "${VM_IP}" ]; then
-  echo "ERROR: Could not provision a VM in any candidate region. Run one 'az vm create' without 2>/dev/null to see the exact subscription message."
+  echo "ERROR: Could not provision VM. Run without 2>/dev/null to inspect."
   exit 1
 fi
 
