@@ -3,45 +3,51 @@ set -euo pipefail
 
 RESOURCE_GROUP="formflow-rg"
 VM_NAME="formflow-vm"
-LOCATION="uksouth"
 ADMIN_USER="azureuser"
 
-# Ordered list of candidate sizes
-CANDIDATE_SIZES=("Standard_D2s_v3" "Standard_D2as_v5" "Standard_B2ms" "Standard_B2s_v2" "Standard_B2ats_v2")
+CANDIDATE_REGIONS=("eastus" "eastus2" "francecentral" "swedencentral" "centralus")
+CANDIDATE_SIZES=("Standard_D2s_v3" "Standard_B2ats_v2" "Standard_B2s_v2" "Standard_B2ms")
 
-echo "=== 1. Ensuring Azure Resource Group: ${RESOURCE_GROUP} in ${LOCATION} ==="
-az group create \
-  --name "${RESOURCE_GROUP}" \
-  --location "${LOCATION}" \
-  --output none
+# Clean up any leftover empty resource group from previous attempts
+az group delete --name "${RESOURCE_GROUP}" --yes >/dev/null 2>&1 || true
 
 VM_IP=""
-for SIZE in "${CANDIDATE_SIZES[@]}"; do
-  echo "=== 2. Attempting to provision ${VM_NAME} with size: ${SIZE} ==="
-  if VM_IP=$(az vm create \
-    --resource-group "${RESOURCE_GROUP}" \
-    --name "${VM_NAME}" \
-    --location "${LOCATION}" \
-    --image Ubuntu2404 \
-    --size "${SIZE}" \
-    --admin-username "${ADMIN_USER}" \
-    --generate-ssh-keys \
-    --public-ip-sku Standard \
-    --query publicIpAddress \
-    --output tsv 2>/dev/null); then
-    echo ">>> Success with VM size: ${SIZE}"
-    break
-  else
-    echo ">>> Size ${SIZE} unavailable in ${LOCATION}, trying next candidate..."
-  fi
+CHOSEN_REGION=""
+CHOSEN_SIZE=""
+
+for REGION in "${CANDIDATE_REGIONS[@]}"; do
+  echo "=== Testing Azure Region: ${REGION} ==="
+  az group create --name "${RESOURCE_GROUP}" --location "${REGION}" --output none
+
+  for SIZE in "${CANDIDATE_SIZES[@]}"; do
+    echo "  -> Trying size ${SIZE} in ${REGION}..."
+    if VM_IP=$(az vm create \
+      --resource-group "${RESOURCE_GROUP}" \
+      --name "${VM_NAME}" \
+      --location "${REGION}" \
+      --image Ubuntu2404 \
+      --size "${SIZE}" \
+      --admin-username "${ADMIN_USER}" \
+      --generate-ssh-keys \
+      --public-ip-sku Standard \
+      --query publicIpAddress \
+      --output tsv 2>/dev/null); then
+      CHOSEN_REGION="${REGION}"
+      CHOSEN_SIZE="${SIZE}"
+      break 2
+    fi
+  done
+
+  # Delete resource group before trying next region
+  az group delete --name "${RESOURCE_GROUP}" --yes >/dev/null 2>&1 || true
 done
 
 if [ -z "${VM_IP}" ]; then
-  echo "ERROR: None of the candidate sizes succeeded in ${LOCATION}. Check allowed regions via: az policy assignment list"
+  echo "ERROR: Could not provision a VM in any candidate region. Run one 'az vm create' without 2>/dev/null to see the exact subscription message."
   exit 1
 fi
 
-echo "=== 3. Opening Port 80 (HTTP) on Network Security Group ==="
+echo "=== Opening Port 80 (HTTP) on Network Security Group ==="
 az vm open-port \
   --resource-group "${RESOURCE_GROUP}" \
   --name "${VM_NAME}" \
@@ -51,6 +57,8 @@ az vm open-port \
 
 echo "=========================================================="
 echo "Azure VM Provisioned Successfully!"
+echo "Region     : ${CHOSEN_REGION}"
+echo "VM Size    : ${CHOSEN_SIZE}"
 echo "Admin User : ${ADMIN_USER}"
 echo "Public IP  : ${VM_IP}"
 echo "SSH Command: ssh ${ADMIN_USER}@${VM_IP}"
