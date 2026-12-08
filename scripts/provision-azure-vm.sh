@@ -4,27 +4,42 @@ set -euo pipefail
 RESOURCE_GROUP="formflow-rg"
 VM_NAME="formflow-vm"
 LOCATION="uksouth"
-VM_SIZE="Standard_B2s"
 ADMIN_USER="azureuser"
 
-echo "=== 1. Creating Azure Resource Group: ${RESOURCE_GROUP} in ${LOCATION} ==="
+# Ordered list of candidate sizes
+CANDIDATE_SIZES=("Standard_D2s_v3" "Standard_D2as_v5" "Standard_B2ms" "Standard_B2s_v2" "Standard_B2ats_v2")
+
+echo "=== 1. Ensuring Azure Resource Group: ${RESOURCE_GROUP} in ${LOCATION} ==="
 az group create \
   --name "${RESOURCE_GROUP}" \
   --location "${LOCATION}" \
   --output none
 
-echo "=== 2. Provisioning Ubuntu 24.04 LTS VM: ${VM_NAME} ==="
-VM_IP=$(az vm create \
-  --resource-group "${RESOURCE_GROUP}" \
-  --name "${VM_NAME}" \
-  --location "${LOCATION}" \
-  --image Ubuntu2404 \
-  --size "${VM_SIZE}" \
-  --admin-username "${ADMIN_USER}" \
-  --generate-ssh-keys \
-  --public-ip-sku Standard \
-  --query publicIpAddress \
-  --output tsv)
+VM_IP=""
+for SIZE in "${CANDIDATE_SIZES[@]}"; do
+  echo "=== 2. Attempting to provision ${VM_NAME} with size: ${SIZE} ==="
+  if VM_IP=$(az vm create \
+    --resource-group "${RESOURCE_GROUP}" \
+    --name "${VM_NAME}" \
+    --location "${LOCATION}" \
+    --image Ubuntu2404 \
+    --size "${SIZE}" \
+    --admin-username "${ADMIN_USER}" \
+    --generate-ssh-keys \
+    --public-ip-sku Standard \
+    --query publicIpAddress \
+    --output tsv 2>/dev/null); then
+    echo ">>> Success with VM size: ${SIZE}"
+    break
+  else
+    echo ">>> Size ${SIZE} unavailable in ${LOCATION}, trying next candidate..."
+  fi
+done
+
+if [ -z "${VM_IP}" ]; then
+  echo "ERROR: None of the candidate sizes succeeded in ${LOCATION}. Check allowed regions via: az policy assignment list"
+  exit 1
+fi
 
 echo "=== 3. Opening Port 80 (HTTP) on Network Security Group ==="
 az vm open-port \
