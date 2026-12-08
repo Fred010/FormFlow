@@ -1,0 +1,57 @@
+services:
+  db:
+    image: postgres:16-alpine
+    container_name: formflow-db
+    restart: unless-stopped
+    env_file: .env
+    volumes:
+      - pgdata:/var/lib/postgresql/data
+      - ./database/init.sql:/docker-entrypoint-initdb.d/init.sql:ro
+    networks:
+      - formflow-net
+    healthcheck:
+      test: ["CMD-SHELL", "pg_isready -U $${POSTGRES_USER} -d $${POSTGRES_DB}"]
+      interval: 5s
+      timeout: 5s
+      retries: 5
+
+  backend:
+    image: ${DOCKERHUB_USERNAME}/formflow-backend:${IMAGE_TAG}
+    build:
+      context: ./backend
+    container_name: formflow-backend
+    restart: unless-stopped
+    env_file: .env
+    environment:
+      - PORT=4000
+      - APP_VERSION=${IMAGE_TAG}
+      - GIT_SHA=${GIT_SHA}
+      - DATABASE_URL=postgresql://${POSTGRES_USER}:${POSTGRES_PASSWORD}@db:5432/${POSTGRES_DB}
+    depends_on:
+      db:
+        condition: service_healthy
+    networks:
+      - formflow-net
+
+  frontend:
+    image: ${DOCKERHUB_USERNAME}/formflow-frontend:${IMAGE_TAG}
+    build:
+      context: ./frontend
+      args:
+        VITE_API_URL: /api
+        VITE_APP_VERSION: ${IMAGE_TAG}
+    container_name: formflow-frontend
+    restart: unless-stopped
+    ports:
+      - "80:80"
+    depends_on:
+      - backend
+    networks:
+      - formflow-net
+
+volumes:
+  pgdata:
+
+networks:
+  formflow-net:
+    driver: bridge
