@@ -1,0 +1,76 @@
+name: Build, Push, and Deploy FormFlow
+
+on:
+  push:
+    branches: ["main"]
+
+jobs:
+  build-and-deploy:
+    runs-on: ubuntu-latest
+
+    steps:
+      - name: Checkout repository
+        uses: actions/checkout@v4
+
+      - name: Compute immutable release tag
+        id: meta
+        run: |
+          SHORT_SHA=$(echo "${{ github.sha }}" | cut -c1-7)
+          VERSION_TAG="v1.0.${{ github.run_number }}-${SHORT_SHA}"
+          echo "short_sha=${SHORT_SHA}" >> $GITHUB_OUTPUT
+          echo "version_tag=${VERSION_TAG}" >> $GITHUB_OUTPUT
+          echo "Release tag: ${VERSION_TAG}"
+
+      - name: Log in to Docker Hub
+        uses: docker/login-action@v3
+        with:
+          username: ${{ secrets.DOCKERHUB_USERNAME }}
+          password: ${{ secrets.DOCKERHUB_TOKEN }}
+
+      - name: Build and push Frontend image
+        uses: docker/build-push-action@v5
+        with:
+          context: ./frontend
+          push: true
+          build-args: |
+            VITE_API_URL=/api
+            VITE_APP_VERSION=${{ steps.meta.outputs.version_tag }}
+          tags: |
+            ${{ secrets.DOCKERHUB_USERNAME }}/formflow-frontend:${{ steps.meta.outputs.version_tag }}
+            ${{ secrets.DOCKERHUB_USERNAME }}/formflow-frontend:prod-current
+
+      - name: Build and push Backend image
+        uses: docker/build-push-action@v5
+        with:
+          context: ./backend
+          push: true
+          tags: |
+            ${{ secrets.DOCKERHUB_USERNAME }}/formflow-backend:${{ steps.meta.outputs.version_tag }}
+            ${{ secrets.DOCKERHUB_USERNAME }}/formflow-backend:prod-current
+
+      - name: Copy docker-compose.yml and init.sql to VM
+        uses: appleboy/scp-action@v0.1.7
+        with:
+          host: ${{ secrets.VM_HOST }}
+          username: ${{ secrets.VM_USER }}
+          key: ${{ secrets.VM_SSH_KEY }}
+          source: "docker-compose.yml,database/init.sql"
+          target: "/opt/formflow"
+
+      - name: Deploy versioned release via SSH
+        uses: appleboy/ssh-action@v1.0.3
+        with:
+          host: ${{ secrets.VM_HOST }}
+          username: ${{ secrets.VM_USER }}
+          key: ${{ secrets.VM_SSH_KEY }}
+          script: |
+            cd /opt/formflow
+            sed -i '/^IMAGE_TAG=/d' .env
+            sed -i '/^GIT_SHA=/d' .env
+            echo "IMAGE_TAG=${{ steps.meta.outputs.version_tag }}" >> .env
+            echo "GIT_SHA=${{ steps.meta.outputs.short_sha }}" >> .env
+            docker compose pull
+            docker compose up -d --remove-orphans
+            docker image prune -f
+            sleep 3
+            curl -fsS http://localhost/api/health
